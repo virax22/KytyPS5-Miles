@@ -1,6 +1,7 @@
 #include "graphics/shader/recompiler/ShaderCalls.h"
 
 #include "common/assert.h"
+#include "common/logging/log.h"
 #include "graphics/shader/recompiler/ShaderRecompiler.h"
 #include "graphics/shader/recompiler/frontend/cfg/ShaderCFG.h"
 #include "graphics/shader/recompiler/frontend/decode/ShaderDecoder.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <fmt/format.h>
 #include <functional>
 #include <map>
 #include <memory>
@@ -109,7 +111,20 @@ void PrepareCallTargets(ShaderSource& source, const CompileOptions& options) {
 		for (uint32_t i = 0; i < 2u; ++i) {
 			const auto value = Register(site.instruction, call.src0.reg + i);
 			if (!ValidateRuntimeValue(query, value, RuntimeValueType::Integer)) {
-				EXIT_IF(value.Instruction()->GetOpcode() != ValueOpcode::ReadConstBuffer);
+				const auto* inst = value.Instruction();
+				EXIT_IF(inst->GetOpcode() != ValueOpcode::ReadConstBuffer);
+				const auto* handle = inst->NumArgs() > 0 ? inst->Arg(0).ResolveInstruction() : nullptr;
+				const auto* offset = inst->NumArgs() > 1 ? inst->Arg(1).ResolveInstruction() : nullptr;
+				Log::WriteToConsoleAndLog(fmt::format(
+				    "ShaderCalls[diag]: shader=0x{:016x} pc=0x{:08x} word={} wave_uniform={} "
+				    "handle_op={} handle_valid={} offset_op={} offset_valid={} offset_imm={}\n",
+				    options.shader_hash, call.pc, i,
+				    ValidateWaveUniformValue(query, value),
+				    handle != nullptr ? static_cast<uint32_t>(handle->GetOpcode()) : UINT32_MAX,
+				    inst->NumArgs() > 0 && ValidateRuntimeValue(query, inst->Arg(0), RuntimeValueType::Integer),
+				    offset != nullptr ? static_cast<uint32_t>(offset->GetOpcode()) : UINT32_MAX,
+				    inst->NumArgs() > 1 && ValidateRuntimeValue(query, inst->Arg(1), RuntimeValueType::Integer),
+				    inst->NumArgs() > 1 && inst->Arg(1).Resolve().IsImmediate()));
 				source.unsupported_call_pc = call.pc;
 				source.calls.clear();
 				return;
